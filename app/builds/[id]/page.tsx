@@ -27,6 +27,7 @@ import { PageLoading, Spinner } from "@/components/Spinner";
 import {
   AlertIcon,
   ChevronRightIcon,
+  DriveIcon,
   DuplicateIcon,
   EditIcon,
   LayersIcon,
@@ -42,6 +43,7 @@ import { routes } from "@/lib/routes";
 import { useT } from "@/lib/i18n/useT";
 import { useLocaleStore } from "@/lib/i18n/store";
 import { useBuildDetailPage, type ReuploadPngMode } from "./useBuildDetailPage";
+import { DriveUploadDialog } from "./DriveUploadDialog";
 
 const DIFF_STATUS_PILL: Record<"added" | "removed" | "changed", string> = {
   added:
@@ -113,8 +115,6 @@ export default function BuildDetailPage() {
     copyLinkError,
     handleCopyVariantShareLink,
     exporting,
-    exportProgress,
-    exportPercent,
     exportError,
     handleExport,
     deleteVariant,
@@ -141,6 +141,7 @@ export default function BuildDetailPage() {
     handleCancelReupload,
   } = useBuildDetailPage();
 
+  const [driveDialogOpen, setDriveDialogOpen] = useState(false);
   const [deletingBuild, setDeletingBuild] = useState(false);
   const [deletingVariantId, setDeletingVariantId] = useState<string | null>(null);
   const [duplicatingVariantId, setDuplicatingVariantId] = useState<string | null>(null);
@@ -383,20 +384,10 @@ export default function BuildDetailPage() {
                 ? t("exportingButton")
                 : t("exportButton", { networks: selectedNetworks.length || 0, variants: selectedVariantIds.length || 0 })}
             </Button>
-            {exporting && exportProgress && (
+            {exporting && (
               <div className="flex max-w-sm flex-col gap-1.5">
-                <ProgressBar value={exportPercent} />
-                <p className="text-[11px] tabular-nums text-zinc-500">
-                  {exportProgress.phase === "processing"
-                    ? t("exportProcessing")
-                    : exportPercent !== null
-                      ? t("exportDownloadingPercent", {
-                          percent: exportPercent,
-                          loaded: formatSize(exportProgress.loaded),
-                          total: formatSize(exportProgress.total ?? 0),
-                        })
-                      : t("exportDownloadingSize", { loaded: formatSize(exportProgress.loaded) })}
-                </p>
+                <ProgressBar value={null} />
+                <p className="text-[11px] text-zinc-500">{t("exportProcessing")}</p>
               </div>
             )}
           </Card>
@@ -408,6 +399,12 @@ export default function BuildDetailPage() {
               <LayersIcon className="h-5 w-5 text-zinc-400" />
               <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-50">{t("variantsHeading")}</h2>
             </div>
+            {canExport && build.status === "SUCCESS" && (
+              <Button type="button" variant="outline" size="sm" onClick={() => setDriveDialogOpen(true)} disabled={!variants?.length}>
+                <DriveIcon className="h-4 w-4" />
+                {t("driveTitle")}
+              </Button>
+            )}
             {canCreateVariant && build.status === "SUCCESS" && (
               <Link
                 href={routes.buildVariantNew(buildId)}
@@ -553,6 +550,18 @@ export default function BuildDetailPage() {
         danger
         onConfirm={() => handleDeleteVariant(deleteVariantTarget!.id)}
       />
+
+      {driveDialogOpen && session && (
+        <DriveUploadDialog
+          token={session.accessToken}
+          buildId={buildId}
+          buildName={build.name}
+          packageName={game?.packageName ?? null}
+          variants={variants ?? []}
+          networks={networks}
+          onClose={() => setDriveDialogOpen(false)}
+        />
+      )}
 
       <Dialog open={moveDialogOpen} onOpenChange={setMoveDialogOpen} title={t("moveToOtherGame")}>
         <div className="flex flex-col gap-4">

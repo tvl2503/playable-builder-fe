@@ -39,3 +39,6 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# sinh tự động từ templates/
+lib/pipeline/templates.generated.ts

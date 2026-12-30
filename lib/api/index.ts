@@ -8,6 +8,8 @@
  * lỗi JSON từ backend khi request thất bại, nên giữ nguyên fetch cho nhóm này.
  */
 import { apiDelete, apiGet, apiPatch, apiPost, apiPut } from "./axios";
+import { runWorker } from "../client/run-worker";
+import type { ExportFile, VariantFile, ExportInfo } from "../client/export";
 import type { PermissionKeyDef } from "../auth/permissions";
 
 export { ApiError } from "./api-error";
@@ -557,77 +559,15 @@ export async function openOrDownloadArtifact(
 }
 
 /** Tiến độ export: `processing` = server đang ráp file (chưa có byte nào, không biết %); `downloading` = đang nhận file. */
-export type ExportProgress =
-  | { phase: "processing" }
-  | { phase: "downloading"; loaded: number; total: number | null };
-
-function fileNameFromContentDisposition(header: string | null): string | null {
-  if (!header) return null;
-  const star = /filename\*=UTF-8''([^;]+)/i.exec(header);
-  if (star) {
-    try {
-      return decodeURIComponent(star[1].trim());
-    } catch {
-      // rơi xuống filename= thường
-    }
-  }
-  const plain = /filename="?([^";]+)"?/i.exec(header);
-  return plain ? plain[1].trim() : null;
+function fetchExportInfo(token: string, buildId: string, variantIds: string[]) {
+  const query = new URLSearchParams({ variantIds: variantIds.join(",") });
+  return Promise.all([
+    apiGet<ExportInfo>(`/builds/${buildId}/export-info?${query}`, authHeader(token)),
+    apiGet<ApiUser>("/auth/me", authHeader(token)),
+  ]);
 }
 
-/**
- * Build on-demand cho 1/nhiều network × 1/nhiều biến thể được chọn CÙNG LÚC (1 request duy nhất, không lưu lại trên
- * server — xem builds.service.ts's exportBuild) rồi lưu về máy. 1 file (1 network × 1 biến thể) -> đúng file đó
- * (html/zip); nhiều hơn -> server gộp hết vào 1 zip. `variantIds`: `""` = "Mặc định (engine)".
- *
- * Chạy NGAY TRÊN TRANG hiện tại (không mở tab mới như trước): fetch `GET /builds/:id/export` có Authorization, đọc
- * body theo stream để báo % qua `onProgress` (tổng lấy từ Content-Length), nhận đủ thì lưu bằng `<a download>` trỏ
- * blob URL — download từ blob cùng trang không bị Chrome chặn, chỉ tải đúng 1 lần. Giai đoạn server đang ráp file
- * thì chưa có byte nào nên chỉ báo `processing` (không có %). Tên file lấy từ Content-Disposition (CORS đã expose).
- */
-export async function exportBuild(
-  token: string,
-  buildId: string,
-  networks: string[],
-  variantIds: string[],
-  onProgress?: (progress: ExportProgress) => void,
-): Promise<void> {
-  const params = new URLSearchParams({
-    networks: networks.join(","),
-    variantIds: variantIds.join(","),
-  });
-  onProgress?.({ phase: "processing" });
-  const res = await fetch(`${API_URL}/builds/${buildId}/export?${params.toString()}`, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  if (!res.ok) {
-    const body = await res.json().catch(() => null);
-    throw new Error(body?.message || `Export thất bại (HTTP ${res.status})`);
-  }
-
-  const totalHeader = Number(res.headers.get("Content-Length"));
-  const total = Number.isFinite(totalHeader) && totalHeader > 0 ? totalHeader : null;
-  const contentType = res.headers.get("Content-Type") ?? "application/octet-stream";
-  const fileName = fileNameFromContentDisposition(res.headers.get("Content-Disposition")) ?? `export-${buildId}`;
-
-  let blob: Blob;
-  if (res.body) {
-    const reader = res.body.getReader();
-    const chunks: Uint8Array<ArrayBuffer>[] = [];
-    let loaded = 0;
-    onProgress?.({ phase: "downloading", loaded, total });
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      chunks.push(value);
-      loaded += value.byteLength;
-      onProgress?.({ phase: "downloading", loaded, total });
-    }
-    blob = new Blob(chunks, { type: contentType });
-  } else {
-    blob = await res.blob();
-  }
-
+function saveFile(blob: Blob, fileName: string) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
@@ -636,6 +576,33 @@ export async function exportBuild(
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+/**
+ * Export 1/nhiều network × 1/nhiều biến thể rồi lưu về máy. Server chỉ trả export-info (URL single-html + config);
+ * ráp file chạy trong Web Worker trên trình duyệt (lib/client). 1 file -> đúng file đó, nhiều hơn -> gộp 1 zip.
+ * `variantIds`: `""` = "Mặc định (engine)".
+ */
+export async function exportBuild(token: string, buildId: string, networks: string[], variantIds: string[]): Promise<void> {
+  if (networks.length === 0) throw new Error("Cần chọn ít nhất 1 network để export");
+  const [info, user] = await fetchExportInfo(token, buildId, variantIds);
+  const file = await runWorker<ExportFile>({ type: "export", htmlUrl: info.htmlUrl, info, networks, email: user.email });
+  saveFile(new Blob([file.content], { type: file.contentType }), file.fileName);
+}
+
+/**
+ * File export của đúng 1 biến thể (không gộp zip, không tải về máy) để đẩy lên Drive.
+ * `idea` thay cho tên concept trong tên file.
+ */
+export async function buildVariantExportFiles(
+  token: string,
+  buildId: string,
+  variantId: string,
+  networks: string[],
+  idea: string,
+): Promise<VariantFile[]> {
+  const [info, user] = await fetchExportInfo(token, buildId, [variantId]);
+  return runWorker<VariantFile[]>({ type: "files", htmlUrl: info.htmlUrl, info: { ...info, buildName: idea }, networks, email: user.email });
 }
 
 /** Mở tab mới xem bản single-html gốc đã vá config của 1 variant — dùng cho nút "Xem nhanh" ở danh sách biến thể. */

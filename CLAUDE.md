@@ -48,11 +48,14 @@ constants/
   riêng khỏi `FieldInput` (component `VecFieldInput`) — giá trị là object `{x,y[,z][,w]}` (không phải hex string như color), hiện 2-4 `NumberInput`
   cạnh nhau theo từng trục thay vì 1 input dùng chung. Field `"enum"` (TS enum) có `fieldType.enumOptions: [{name,value}]` → `EnumFieldInput`
   (`Select` hiện `name`, lưu đúng `value` gốc — number hoặc string, `<option value>` dùng chỉ số để không bị ép kiểu).
-- **Export chọn nhiều config**: `builds/[id]/page.tsx`'s "Dùng config của" là multi-select (pill giống Ad network, không phải `<select>` đơn nữa)
-  — `useBuildDetailPage.ts`'s `selectedVariantIds: string[]` (`""` = "Mặc định (engine)", cùng danh sách chọn với biến thể thật).
-  `handleExport()` gọi `exportBuild()` ĐÚNG 1 LẦN với cả `networks` lẫn `selectedVariantIds` — backend (`GET /builds/:id/export?networks=...&variantIds=...`,
-  xem `BuildsService.exportBuild`) tự gộp hết network × biến thể vào 1 file/zip duy nhất, phần nặng nhất (tải single-html + nén resource) chỉ làm
-  1 lần cho cả batch thay vì lặp lại theo từng biến thể như trước (từng là nguyên nhân export nhiều config bị chậm).
+- **Export chạy trên trình duyệt**: backend chỉ có `GET /builds/:id/export-info?variantIds=...` (URL single-html + config/media
+  từng biến thể). `lib/api`'s `exportBuild()` đưa vào Web Worker (`lib/client`), worker ráp file từng network bằng `lib/pipeline`,
+  vá config, đặt tên (`lib/shared/export-naming.ts`), nhiều file thì gộp 1 zip. `lib/pipeline` + `templates/` là bản sao của
+  `../playable-builder`'s `src/pipeline` + `static/templates` — sửa channel/template phải sửa **cả 2 nơi** (backend vẫn dùng để
+  build single-html và ước lượng dung lượng). `lib/pipeline/templates.generated.ts` sinh bằng `npm run gen` (`dev`/`build` tự chạy).
+  Storage phải cho phép CORS `GET`.
+- **Upload Drive** (`builds/[id]/DriveUploadDialog.tsx`, quyền `export`): ráp file từng biến thể như export rồi upload bằng token
+  Google của user (`lib/drive`), thư mục game (link Drive ở All Games) → năm → "Tháng m" → "ddmm - idea" → tên biến thể; trùng tên file thì ghi đè.
 - **Link xem công khai** (nút "Share"): `POST/DELETE /builds/:id/share` (bản gốc, ở `builds/[id]/page.tsx`) hoặc `POST/DELETE
   /variants/:id/share` (đúng 1 biến thể, ở variant editor) — cả 2 cần quyền `"share"`, có Bearer token như mọi route khác, trả về
   `{ token, expiresAt }` — FE tự ráp URL đầy đủ bằng `window.location.origin` (không lưu domain cứng). Người xem mở `/share/[token]/page.tsx` —
@@ -65,7 +68,7 @@ constants/
 ## Quy ước / lưu ý
 
 - Next.js bản này có breaking changes, đọc `node_modules/next/dist/docs/` trước khi dùng API Next (xem AGENTS.md).
-- CRUD JSON đi qua `lib/api/axios.ts`; tải blob (artifact/export) dùng `fetch` thẳng để đọc được message lỗi JSON.
+- CRUD JSON đi qua `lib/api/axios.ts`; tải blob (artifact/preview) dùng `fetch` thẳng để đọc được message lỗi JSON.
 - Upload `FormData`: interceptor tự bỏ `Content-Type`, đừng set tay.
 - Permission key trong `lib/auth/permissions.ts` phải khớp 1-1 với `../playable-builder/src/config/permission-keys.ts`.
 - **Không còn phụ thuộc filesystem vào `../playable-builder`** (đã xoá tính năng "Preview local" cùng `app/api/preview`/`app/api/export`, vốn

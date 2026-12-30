@@ -12,6 +12,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    "templates/**",
+    "lib/pipeline/templates.generated.ts",
   ]),
 ]);
 

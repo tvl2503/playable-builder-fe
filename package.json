@@ -3,7 +3,10 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
+    "gen": "node scripts/gen-templates.mjs",
+    "predev": "npm run gen",
     "dev": "next dev",
+    "prebuild": "npm run gen",
     "build": "next build",
     "start": "next start",
     "lint": "eslint"
@@ -14,8 +17,10 @@
     "@dnd-kit/utilities": "^3.2.2",
     "@radix-ui/react-dialog": "^1.1.23",
     "axios": "^1.7.9",
+    "cheerio": "^1.2.0",
     "firebase": "^11.2.0",
     "jszip": "^3.10.1",
+    "mime-types": "^3.0.2",
     "next": "16.3.4",
     "nookies": "^2.5.2",
     "radix-ui": "^1.6.7",
@@ -26,6 +31,7 @@
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4",
+    "@types/mime-types": "^3.0.1",
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",

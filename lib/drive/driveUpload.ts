@@ -16,10 +16,18 @@ function driveHeaders(token: string) {
   return { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
 }
 
-async function findFolder(token: string, name: string, parentId: string): Promise<string | null> {
-  const q = `name='${name}' and '${parentId}' in parents and mimeType='application/vnd.google-apps.folder' and trashed=false`;
+/** Lỗi Drive (hết hạn token, không có quyền...) phải ném ra, không thì upload "thành công" mà không có file. */
+async function driveJson(res: Response) {
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data) throw new Error(`Google Drive: ${data?.error?.message ?? `HTTP ${res.status}`}`);
+  return data;
+}
+
+async function findByName(token: string, name: string, parentId: string, folder: boolean): Promise<string | null> {
+  const escaped = name.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+  const q = `name='${escaped}' and '${parentId}' in parents and mimeType${folder ? "=" : "!="}'application/vnd.google-apps.folder' and trashed=false`;
   const res = await fetch(`${DRIVE_API}?q=${encodeURIComponent(q)}&fields=files(id)`, { headers: driveHeaders(token) });
-  const data = await res.json();
+  const data = await driveJson(res);
   return data.files?.[0]?.id ?? null;
 }
 
@@ -29,12 +37,12 @@ async function createFolder(token: string, name: string, parentId: string): Prom
     headers: driveHeaders(token),
     body: JSON.stringify({ name, mimeType: "application/vnd.google-apps.folder", parents: [parentId] }),
   });
-  const data = await res.json();
+  const data = await driveJson(res);
   return data.id;
 }
 
 async function findOrCreateFolder(token: string, name: string, parentId: string): Promise<string> {
-  const existing = await findFolder(token, name, parentId);
+  const existing = await findByName(token, name, parentId, true);
   if (existing) return existing;
   return createFolder(token, name, parentId);
 }
@@ -50,13 +58,25 @@ export async function uploadFileToDrive(token: string, name: string, blob: Blob,
     headers: { Authorization: `Bearer ${token}` },
     body: form,
   });
-  const data = await res.json();
+  const data = await driveJson(res);
   return data.id;
 }
 
+/** Như uploadFileToDrive nhưng đã có file cùng tên trong folder thì ghi đè nội dung (giống tool cũ). */
+export async function upsertFileToDrive(token: string, name: string, blob: Blob, parentId: string): Promise<string> {
+  const id = await findByName(token, name, parentId, false);
+  if (!id) return uploadFileToDrive(token, name, blob, parentId);
+  const res = await fetch(`${DRIVE_UPLOAD_API}/${id}?uploadType=media`, {
+    method: "PATCH",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": blob.type || "application/octet-stream" },
+    body: blob,
+  });
+  await driveJson(res);
+  return id;
+}
+
 /** Tạo 3 cấp folder: year -> "Tháng {m}" -> "ddmm - {idea}" -> pa. Trả về ID folder PA (nơi upload file vào). */
-export async function buildDriveFolderStructure(token: string, gameFolderId: string, idea: string, pa: string): Promise<string> {
-  const now = new Date();
+export async function buildDriveFolderStructure(token: string, gameFolderId: string, idea: string, pa: string, now: Date = new Date()): Promise<string> {
   const d = now.getDate();
   const m = now.getMonth() + 1;
   const year = now.getFullYear().toString();
